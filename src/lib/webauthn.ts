@@ -196,16 +196,18 @@ export async function login(): Promise<{ seed: Uint8Array }> {
   }
 
   const storedCredentialId = localStorage.getItem(LS_CREDENTIAL_ID);
-  if (!storedCredentialId) {
-    throw new Error('No credential found. Please register first.');
-  }
 
   const enc = new TextEncoder();
   const challenge = crypto.getRandomValues(new Uint8Array(32));
 
-  const allowCredentials: PublicKeyCredentialDescriptor[] = [
-    { id: fromBase64URL(storedCredentialId) as BufferSource, type: 'public-key' },
-  ];
+  // If we have a real stored credential ID (base64url-encoded), use it to hint
+  // the authenticator. Otherwise, use discoverable credentials (empty
+  // allowCredentials) so the browser shows all available passkeys for this
+  // site — this covers cache clear, new browser, and recovery-key login.
+  const hasRealCredentialId = storedCredentialId && storedCredentialId !== 'recovered';
+  const allowCredentials: PublicKeyCredentialDescriptor[] = hasRealCredentialId
+    ? [{ id: fromBase64URL(storedCredentialId) as BufferSource, type: 'public-key' }]
+    : [];
 
   const getOptions: PublicKeyCredentialRequestOptions = {
     challenge,
@@ -226,6 +228,7 @@ export async function login(): Promise<{ seed: Uint8Array }> {
   if (!assertion) throw new Error('Authentication was cancelled or failed.');
 
   const rawId = toBytes(assertion.rawId);
+  const credentialId = toBase64URL(rawId);
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const extResults = assertion.getClientExtensionResults() as any;
@@ -234,6 +237,7 @@ export async function login(): Promise<{ seed: Uint8Array }> {
   const storedMethod = localStorage.getItem(LS_DERIVATION_METHOD) as 'prf' | 'fallback' | null;
 
   let seed: Uint8Array;
+  let derivationMethod: 'prf' | 'fallback';
 
   if (prfOutput) {
     seed = hkdf(
@@ -243,6 +247,7 @@ export async function login(): Promise<{ seed: Uint8Array }> {
       enc.encode('FairPass-seed-v1'),
       32,
     );
+    derivationMethod = 'prf';
   } else {
     if (storedMethod === 'prf') {
       throw new Error(
@@ -260,7 +265,14 @@ export async function login(): Promise<{ seed: Uint8Array }> {
       ? toBytes(assertionResponse.userHandle)
       : undefined;
     seed = fallbackDerive(rawId, userHandle);
+    derivationMethod = 'fallback';
   }
+
+  // Re-persist credential ID and derivation method — covers the case where
+  // localStorage was cleared (cache clear, new browser) but the passkey still
+  // exists in the platform authenticator.
+  localStorage.setItem(LS_CREDENTIAL_ID, credentialId);
+  localStorage.setItem(LS_DERIVATION_METHOD, derivationMethod);
 
   return { seed };
 }

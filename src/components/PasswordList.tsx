@@ -5,6 +5,7 @@
 import { useState, useCallback } from 'react';
 import { Plus, ClipboardCopy, Copy, Pencil, Star, Trash2, Check } from 'lucide-react';
 import type { PasswordEntry } from '../types/index';
+import ServiceIcon from './ServiceIcon';
 
 interface PasswordListProps {
   passwords: PasswordEntry[];
@@ -54,11 +55,6 @@ export default function PasswordList({
     [showToast],
   );
 
-  const getFaviconUrl = (domain: string) => {
-    const host = domain.replace(/^https?:\/\//, '').split('/')[0];
-    return `https://www.google.com/s2/favicons?domain=${host}&sz=32`;
-  };
-
   return (
     <div className="relative flex-1 overflow-y-auto p-4 space-y-3">
       {/* Sync status */}
@@ -94,15 +90,8 @@ export default function PasswordList({
           key={entry.id}
           className="bg-gray-900 rounded-xl p-4 border border-gray-800 hover:border-gray-700 transition-colors flex items-center gap-4"
         >
-          {/* Favicon */}
-          <img
-            src={getFaviconUrl(entry.domain)}
-            alt=""
-            className="w-8 h-8 rounded-md shrink-0 bg-gray-800"
-            onError={(e) => {
-              (e.currentTarget as HTMLImageElement).style.display = 'none';
-            }}
-          />
+          {/* Domain icon */}
+          <ServiceIcon domain={entry.domain} />
 
           {/* Info */}
           <div className="flex-1 min-w-0">

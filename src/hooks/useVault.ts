@@ -158,6 +158,16 @@ export function useVault() {
     return vaultLib.exportJSON(state.vault);
   }, [state.vault]);
 
+  // ── Push to Storacha ───────────────────────────────────────────────────────
+
+  const pushToStoracha = useCallback(async (): Promise<void> => {
+    try {
+      await vaultLib.pushToStoracha();
+    } catch (err) {
+      console.error('[useVault] pushToStoracha failed:', err);
+    }
+  }, []);
+
   // ── Return ───────────────────────────────────────────────────────────────────
 
   return {
@@ -167,6 +177,7 @@ export function useVault() {
     error: state.error,
 
     load,
+    pushToStoracha,
 
     addPassword,
     updatePassword,

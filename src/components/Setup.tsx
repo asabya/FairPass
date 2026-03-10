@@ -14,11 +14,12 @@ import RecoveryKey from './RecoveryKey';
 
 interface SetupProps {
   onComplete: () => void;
+  onLoginExisting?: () => void;
 }
 
 type Screen = 'biometric' | 'storacha' | 'recovery';
 
-export default function Setup({ onComplete }: SetupProps) {
+export default function Setup({ onComplete, onLoginExisting }: SetupProps) {
   const auth = useAuth();
   const storachaHook = useStoracha();
 
@@ -137,6 +138,15 @@ export default function Setup({ onComplete }: SetupProps) {
                 'Set Up Biometric'
               )}
             </button>
+
+            {onLoginExisting && (
+              <button
+                onClick={onLoginExisting}
+                className="w-full text-center text-sm text-gray-400 hover:text-indigo-400 transition-colors"
+              >
+                Already have a passkey? Sign in
+              </button>
+            )}
           </div>
         )}
 

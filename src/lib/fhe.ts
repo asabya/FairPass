@@ -17,6 +17,8 @@ type WorkerMessage =
   | { type: 'init'; seed: Uint8Array }
   | { type: 'encrypt'; id: string; plaintext: string }
   | { type: 'decrypt'; id: string; ciphertext: Uint8Array }
+  | { type: 'export-protected-key'; id: string }
+  | { type: 'import-protected-key'; id: string; protectedKey: Uint8Array }
   | { type: 'destroy' };
 
 type WorkerResponse =
@@ -24,6 +26,8 @@ type WorkerResponse =
   | { type: 'init-done' }
   | { type: 'encrypted'; id: string; data: Uint8Array }
   | { type: 'decrypted'; id: string; data: string }
+  | { type: 'exported-protected-key'; id: string; data: Uint8Array }
+  | { type: 'imported-protected-key'; id: string }
   | { type: 'error'; id?: string; message: string };
 
 // ── Module state ─────────────────────────────────────────────────────────────
@@ -80,6 +84,25 @@ function handleWorkerMessage(event: MessageEvent<WorkerResponse>): void {
       if (p) {
         pending.delete(msg.id);
         p.resolve(msg.data);
+      }
+      break;
+    }
+
+    case 'exported-protected-key': {
+      const p = pending.get(msg.id);
+      if (p) {
+        pending.delete(msg.id);
+        p.resolve(msg.data);
+      }
+      break;
+    }
+
+    case 'imported-protected-key': {
+      const p = pending.get(msg.id);
+      if (p) {
+        pending.delete(msg.id);
+        // Resolve with empty string as a sentinel for void-like responses
+        p.resolve(new Uint8Array(0));
       }
       break;
     }
@@ -179,6 +202,38 @@ export async function decrypt(ciphertext: Uint8Array): Promise<string> {
  */
 export function isInitialized(): boolean {
   return initialized;
+}
+
+/**
+ * Export the TFHE-protected AES key.
+ * Returns a Uint8Array of serialised FheUint8 ciphertexts.
+ */
+export async function exportProtectedKey(): Promise<Uint8Array> {
+  if (!initialized) throw new Error('FHE not initialized. Call initFHE() first.');
+  const id = generateId();
+  return new Promise<Uint8Array>((resolve, reject) => {
+    pending.set(id, {
+      resolve: resolve as PendingResolve,
+      reject,
+    });
+    postToWorker({ type: 'export-protected-key', id });
+  });
+}
+
+/**
+ * Import a TFHE-protected AES key, replacing the current key.
+ * The worker will decrypt the TFHE ciphertexts and re-import the AES key.
+ */
+export async function importProtectedKey(protectedKey: Uint8Array): Promise<void> {
+  if (!initialized) throw new Error('FHE not initialized. Call initFHE() first.');
+  const id = generateId();
+  return new Promise<void>((resolve, reject) => {
+    pending.set(id, {
+      resolve: () => resolve(),
+      reject,
+    });
+    postToWorker({ type: 'import-protected-key', id, protectedKey });
+  });
 }
 
 /**

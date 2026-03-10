@@ -1,29 +1,41 @@
 /**
  * Recovery key — mnemonic-based backup and restore.
  *
- * Generates a 24-word mnemonic from the WebAuthn-derived seed so the user
- * can restore access on a fresh browser or after losing their authenticator.
+ * Generates a 24-word mnemonic directly from the WebAuthn-derived seed so the
+ * user can restore access on a fresh browser or after losing their authenticator.
+ *
+ * The mnemonic encodes the seed itself (32 bytes + 1 checksum byte = 264 bits
+ * = 24 × 11-bit BIP-39 word indices). Recovering from the mnemonic returns the
+ * exact same seed, so the same AES key is derived and the vault can be decrypted.
  */
 
-import { hkdf } from '@noble/hashes/hkdf.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 
-// BIP-39 English wordlist (2048 words). Inlined subset for client-side use.
-// Full list at https://github.com/bitcoin/bips/blob/master/bip-0039/english.txt
-// We use a deterministic generation approach rather than embedding the full list.
 import { WORDLIST } from './wordlist.js';
 
 /**
  * Generate a 24-word mnemonic from a 32-byte seed.
  *
- * Process: seed → HKDF(purpose="recovery") → 32 bytes → split into
- * 24 × 11-bit indices → map to wordlist.
+ * The seed is encoded directly (not HKDF'd) so that recovery returns the
+ * exact same seed. A 1-byte SHA-256 checksum is appended to fill 33 bytes
+ * (264 bits = 24 × 11-bit indices).
  */
 export function generateMnemonic(seed: Uint8Array): string[] {
-  const enc = new TextEncoder();
-  const material = hkdf(sha256, seed, undefined, enc.encode('FairPass-recovery-v1'), 33);
+  if (seed.length !== 32) {
+    throw new Error('Seed must be exactly 32 bytes.');
+  }
 
-  // Convert 33 bytes (264 bits) into 24 × 11-bit indices
+  // 32 bytes seed + 1 byte checksum = 33 bytes = 264 bits = 24 × 11-bit indices
+  const checksum = sha256(seed)[0]!;
+  const material = new Uint8Array(33);
+  material.set(seed);
+  material[32] = checksum;
+
+  // Convert 33 bytes (264 bits) into 24 × 11-bit indices.
+  // NOTE: We must mask bitBuffer after each extraction loop to discard
+  // consumed bits. JS bitwise `<<` truncates to 32-bit signed integers,
+  // so accumulated junk in the upper bits will overflow and corrupt the
+  // lower (valid) bits after a few iterations.
   const words: string[] = [];
   let bitBuffer = 0;
   let bitsInBuffer = 0;
@@ -39,6 +51,8 @@ export function generateMnemonic(seed: Uint8Array): string[] {
       const index = (bitBuffer >> bitsInBuffer) & 0x7ff; // 11 bits = 0-2047
       words.push(WORDLIST[index % WORDLIST.length]!);
     }
+    // Discard consumed bits to prevent 32-bit overflow on the next shift
+    bitBuffer &= (1 << bitsInBuffer) - 1;
   }
 
   return words;
@@ -78,11 +92,10 @@ export function verifyChallenge(
 }
 
 /**
- * Re-derive the encryption seed from a mnemonic.
+ * Re-derive the encryption seed from a 24-word mnemonic.
  *
- * The mnemonic encodes 264 bits of HKDF output; we reverse the process to
- * recover the 33-byte material, then derive the same seed via a second HKDF
- * pass keyed on "recovery-restore".
+ * Returns the exact same 32-byte seed that was used during registration,
+ * so the same AES key is derived and the vault can be decrypted.
  */
 export function recoverFromMnemonic(mnemonic: string[]): Uint8Array {
   if (mnemonic.length !== 24) {
@@ -96,7 +109,8 @@ export function recoverFromMnemonic(mnemonic: string[]): Uint8Array {
     return idx;
   });
 
-  // Pack 24 × 11-bit values into bytes
+  // Pack 24 × 11-bit values into bytes.
+  // Same overflow-prevention mask as in generateMnemonic (see note there).
   let bitBuffer = 0;
   let bitsInBuffer = 0;
   const bytes: number[] = [];
@@ -108,12 +122,24 @@ export function recoverFromMnemonic(mnemonic: string[]): Uint8Array {
       bitsInBuffer -= 8;
       bytes.push((bitBuffer >> bitsInBuffer) & 0xff);
     }
+    // Discard consumed bits to prevent 32-bit overflow on the next shift
+    bitBuffer &= (1 << bitsInBuffer) - 1;
   }
 
   const material = new Uint8Array(bytes.slice(0, 33));
+  const seed = material.slice(0, 32);
+  const checksum = material[32]!;
 
-  // Derive the same 32-byte seed that would have been produced from the
-  // original WebAuthn PRF output.
-  const enc = new TextEncoder();
-  return hkdf(sha256, material, undefined, enc.encode('FairPass-recovery-restore-v1'), 32);
+  // Verify checksum
+  const expectedChecksum = sha256(seed)[0]!;
+  if (checksum !== expectedChecksum) {
+    throw new Error(
+      'Recovery key checksum mismatch. If this recovery key was generated before ' +
+      'the latest update, it is unfortunately incompatible due to a bug in the ' +
+      'original version. Please log in with your original passkey and generate ' +
+      'a new recovery key from the vault settings.',
+    );
+  }
+
+  return seed;
 }

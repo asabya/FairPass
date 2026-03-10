@@ -19,6 +19,7 @@ import type { Client } from '@storacha/client';
 const CREDENTIALS_KEY = 'fairpass:storacha:credentials';
 const VAULT_CID_KEY = 'fairpass:storacha:vaultCid';
 
+const LAST_SYNC_KEY = 'fairpass:storacha:lastSync';
 const GATEWAY_BASE = 'https://{cid}.ipfs.w3s.link';
 
 // ── Module state ─────────────────────────────────────────────────────────────
@@ -52,6 +53,9 @@ export async function initStoracha(key: string, proof: string): Promise<void> {
   await client.setCurrentSpace(space.did());
 
   _client = client;
+
+  console.info('[storacha] Client initialised. Agent DID:', principal.did());
+  console.info('[storacha] Current space:', space.did());
 }
 
 /**
@@ -73,11 +77,22 @@ export async function uploadVault(encryptedBlob: Uint8Array): Promise<string> {
     type: 'application/octet-stream',
   });
 
-  const cid = await client.uploadFile(file);
+  let cid;
+  try {
+    cid = await client.uploadFile(file);
+  } catch (err: unknown) {
+    // Log the full error chain so UCAN validation failures are visible.
+    const e = err as Error & { cause?: unknown };
+    console.error('[storacha] uploadFile error:', e.message);
+    if (e.cause) console.error('[storacha] cause:', e.cause);
+    console.error('[storacha] full error:', JSON.stringify(err, Object.getOwnPropertyNames(err as object), 2));
+    throw err;
+  }
   const cidStr = cid.toString();
 
   // Persist the current vault pointer
   localStorage.setItem(VAULT_CID_KEY, cidStr);
+  recordSyncTime();
 
   return cidStr;
 }
@@ -165,10 +180,103 @@ export function isConfigured(): boolean {
 }
 
 /**
+ * Ensure the in-memory Storacha client is initialised.
+ *
+ * If `_client` is already set, returns true immediately.
+ * Otherwise, attempts to re-initialise from persisted localStorage credentials.
+ *
+ * @returns true when the client is ready to use, false otherwise.
+ */
+export async function ensureClient(): Promise<boolean> {
+  if (_client) return true;
+  const creds = loadCredentials();
+  if (!creds) return false;
+  try {
+    await initStoracha(creds.key, creds.proof);
+    // If no vault CID in localStorage, try to recover from the space's upload list
+    if (!getVaultCid()) {
+      await recoverVaultCid();
+    }
+    return true;
+  } catch (err) {
+    console.error('[storacha] ensureClient failed:', err);
+    return false;
+  }
+}
+
+/**
  * Returns the last known vault CID stored in localStorage, or null.
  */
 export function getVaultCid(): string | null {
   return localStorage.getItem(VAULT_CID_KEY);
+}
+
+/**
+ * Clear all persisted Storacha credentials and vault CID.
+ */
+export function clearCredentials(): void {
+  localStorage.removeItem(CREDENTIALS_KEY);
+  localStorage.removeItem(VAULT_CID_KEY);
+}
+
+/**
+ * Reset the in-memory Storacha client.
+ */
+export function resetClient(): void {
+  _client = null;
+}
+
+/**
+ * Record the current time as the last successful sync time.
+ */
+export function recordSyncTime(): void {
+  localStorage.setItem(LAST_SYNC_KEY, String(Date.now()));
+}
+
+/**
+ * Get the last successful sync time, or null if never synced.
+ */
+export function getLastSyncTime(): number | null {
+  const raw = localStorage.getItem(LAST_SYNC_KEY);
+  if (!raw) return null;
+  const ts = Number(raw);
+  return Number.isFinite(ts) ? ts : null;
+}
+
+/**
+ * Recover the vault CID by listing uploads in the current Storacha space.
+ * Picks the most recently updated upload. Persists the recovered CID.
+ *
+ * @returns The recovered CID string, or null if no uploads found.
+ */
+export async function recoverVaultCid(): Promise<string | null> {
+  const client = requireClient();
+
+  try {
+    // Fetch recent uploads — pick the one with the latest updatedAt
+    const list = await client.capability.upload.list({ size: 25 });
+    if (list.results.length === 0) {
+      console.info('[storacha] No uploads found in space');
+      return null;
+    }
+
+    // Sort by updatedAt descending to find the latest vault
+    const sorted = [...list.results].sort((a, b) => {
+      const ta = new Date(a.updatedAt).getTime();
+      const tb = new Date(b.updatedAt).getTime();
+      return tb - ta;
+    });
+
+    const latest = sorted[0];
+    const cid = latest.root.toString();
+    localStorage.setItem(VAULT_CID_KEY, cid);
+    console.info('[storacha] Recovered vault CID from space:', cid, '(updatedAt:', latest.updatedAt, ')');
+    return cid;
+  } catch (err) {
+    console.warn('[storacha] Failed to list uploads for CID recovery:', err);
+  }
+
+  return null;
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────

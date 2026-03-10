@@ -5,12 +5,13 @@
  */
 
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { Key, FileText, Star, Search, LogOut, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Key, FileText, Star, Search, LogOut, ChevronLeft, ChevronRight, Settings } from 'lucide-react';
 import type { Vault, PasswordEntry, NoteEntry } from '../types/index';
 import PasswordList from './PasswordList';
 import PasswordForm from './PasswordForm';
 import NoteList from './NoteList';
 import NoteForm from './NoteForm';
+import StorachaSettings from './StorachaSettings';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -20,6 +21,14 @@ interface VaultViewProps {
   vault: Vault;
   onLogout: () => void;
   syncing: boolean;
+  storachaConfigured: boolean;
+  storachaConnected: boolean;
+  storachaConnecting: boolean;
+  storachaError: string | null;
+  lastSyncTime: number | null;
+  onStorachaConnect: (key: string, proof: string, spaceDID: string) => Promise<void>;
+  onStorachaDisconnect: () => void;
+  onSyncNow: () => void;
   addPassword: (entry: Omit<PasswordEntry, 'id' | 'createdAt' | 'updatedAt'>) => Promise<void>;
   updatePassword: (id: string, updates: Partial<PasswordEntry>) => Promise<void>;
   deletePassword: (id: string) => Promise<void>;
@@ -42,6 +51,14 @@ export default function VaultView({
   vault,
   onLogout,
   syncing,
+  storachaConfigured,
+  storachaConnected,
+  storachaConnecting,
+  storachaError,
+  lastSyncTime,
+  onStorachaConnect,
+  onStorachaDisconnect,
+  onSyncNow,
   addPassword,
   updatePassword,
   deletePassword,
@@ -58,6 +75,7 @@ export default function VaultView({
   const [editingPassword, setEditingPassword]   = useState<PasswordEntry | undefined>();
   const [showNoteForm, setShowNoteForm]         = useState(false);
   const [editingNote, setEditingNote]           = useState<NoteEntry | undefined>();
+  const [showStorachaSettings, setShowStorachaSettings] = useState(false);
 
   const searchRef = useRef<HTMLInputElement>(null);
 
@@ -292,8 +310,15 @@ export default function VaultView({
           ))}
         </nav>
 
-        {/* Logout */}
-        <div className="p-2 border-t border-gray-800">
+        {/* Settings + Logout */}
+        <div className="p-2 border-t border-gray-800 space-y-1">
+          <button
+            onClick={() => setShowStorachaSettings(true)}
+            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-gray-400 hover:text-white hover:bg-gray-800 transition-colors text-left"
+          >
+            <Settings className="w-5 h-5 shrink-0" />
+            {sidebarOpen && <span className="text-sm font-medium">Settings</span>}
+          </button>
           <button
             onClick={onLogout}
             className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-gray-400 hover:text-red-400 hover:bg-gray-800 transition-colors text-left"
@@ -324,6 +349,36 @@ export default function VaultView({
         {/* Section heading */}
         <div className="shrink-0 px-6 py-3 flex items-center gap-2">
           <h1 className="text-xl font-semibold text-white capitalize">{section}</h1>
+          <span className="ml-auto flex items-center gap-1.5">
+            {syncing && (
+              <span className="text-xs text-yellow-400">Syncing...</span>
+            )}
+            <button
+              onClick={() => setShowStorachaSettings(true)}
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium cursor-pointer hover:opacity-80 transition-opacity ${
+                !storachaConfigured
+                  ? 'bg-gray-800 text-gray-400'
+                  : storachaConnected
+                  ? 'bg-green-900/50 text-green-400'
+                  : 'bg-amber-900/50 text-amber-400'
+              }`}
+            >
+              <span
+                className={`inline-block w-1.5 h-1.5 rounded-full ${
+                  !storachaConfigured
+                    ? 'bg-gray-500'
+                    : storachaConnected
+                    ? 'bg-green-400'
+                    : 'bg-amber-400'
+                }`}
+              />
+              {!storachaConfigured
+                ? 'Storage: Not configured'
+                : storachaConnected
+                ? 'Storage: Connected'
+                : 'Storage: Disconnected'}
+            </button>
+          </span>
         </div>
 
         {/* Content */}
@@ -343,6 +398,13 @@ export default function VaultView({
               {label}
             </button>
           ))}
+          <button
+            onClick={() => setShowStorachaSettings(true)}
+            className="flex-1 flex flex-col items-center gap-1 py-3 text-xs text-gray-500 hover:text-gray-300 transition-colors"
+          >
+            <Settings className="w-5 h-5" />
+            Settings
+          </button>
           <button
             onClick={onLogout}
             className="flex-1 flex flex-col items-center gap-1 py-3 text-xs text-gray-500 hover:text-red-400 transition-colors"
@@ -373,6 +435,20 @@ export default function VaultView({
             setShowNoteForm(false);
             setEditingNote(undefined);
           }}
+        />
+      )}
+
+      {showStorachaSettings && (
+        <StorachaSettings
+          configured={storachaConfigured}
+          connected={storachaConnected}
+          connecting={storachaConnecting}
+          error={storachaError}
+          lastSyncTime={lastSyncTime}
+          onConnect={onStorachaConnect}
+          onDisconnect={onStorachaDisconnect}
+          onSyncNow={onSyncNow}
+          onClose={() => setShowStorachaSettings(false)}
         />
       )}
     </div>

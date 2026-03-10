@@ -26,7 +26,6 @@ interface AuthState {
 }
 
 const LS_CREDENTIAL_ID = 'fairpass:credentialId';
-const LS_STORACHA_CREDENTIALS = 'fairpass:storacha:credentials';
 
 // ── Hook ──────────────────────────────────────────────────────────────────────
 
@@ -95,14 +94,25 @@ export function useAuth() {
   }, []);
 
   /**
-   * Returns true when both a WebAuthn credential and Storacha config are present
-   * in localStorage, indicating the user has completed setup.
+   * Returns true when a WebAuthn credential is present in localStorage,
+   * indicating the user has completed initial setup. Storacha credentials
+   * are optional and can be configured later from the vault settings.
    */
+  /**
+   * Bypass WebAuthn and authenticate directly with a recovered seed.
+   * Called from the recovery key restore flow after FHE is already initialized.
+   */
+  const recoverWithSeed = useCallback((seed: Uint8Array): void => {
+    setState({
+      status: 'authenticated',
+      seed,
+      fheProgress: 100,
+      error: null,
+    });
+  }, []);
+
   const isSetupComplete = useCallback((): boolean => {
-    return (
-      localStorage.getItem(LS_CREDENTIAL_ID) !== null &&
-      localStorage.getItem(LS_STORACHA_CREDENTIALS) !== null
-    );
+    return localStorage.getItem(LS_CREDENTIAL_ID) !== null;
   }, []);
 
   return {
@@ -113,6 +123,7 @@ export function useAuth() {
     register,
     login,
     logout,
+    recoverWithSeed,
     isSetupComplete,
   };
 }
